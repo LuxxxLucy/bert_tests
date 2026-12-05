@@ -1,15 +1,44 @@
 # bert_tests
 
-We test the CPU latency of different BERT variants across input lengths.
+Latency of the tool-call guard candidates. Inputs are synthetic filler padded
+to a target token length, so the numbers depend only on model, sequence length,
+and batch, not on any dataset.
+
+Candidates: ModernBERT (base, large) and mmBERT (small, base). ettin-17m and
+two DeBERTa-v3 models are baselines for the length sweep.
+
+## Benchmarks
 
 ```bash
-./build.sh fetch      # fetch the models
-./build.sh dry-run    # check it runs + estimate full-run time
-./build.sh run        # full run (torch fp32) -> results/perf_torch.csv + TABLE.md
-./build.sh onnx       # full run (onnx fp32)  -> results/perf_onnx.csv  + TABLE.md
+./build.sh fetch                        # pre-fetch the models
+./build.sh batch                        # model x input-composition x batch
+./build.sh sweep                        # latency by input length, batch=1
 ```
 
-Extra args pass through to `bench.py`, e.g. `./build.sh run --threads 16`.
+`batch` (`scripts/bench_batch.py`) sweeps four input compositions
 
-Models are listed in `manifests/models.yaml`. Backends: `--backend torch` (default) and `--backend onnx`.
-Lengths default to 64..8192; models capped at 512 positions skip the longer lengths.
+| config    | ~tokens | meaning                                    |
+|-----------|--------:|--------------------------------------------|
+| call      |      64 | the tool call (name + arguments) alone     |
+| call+defs |     512 | the call plus the provided tool-def list   |
+| concat    |    1024 | the 500-token request prepended to above   |
+| req       |     512 | the request alone (a separate guard model) |
+
+over batch sizes 2–7, and reports P50 ms per forward. `scripts/make_table_batch.py
+results/<csv>` prints the table, including separate (`call+defs` + `req`) vs
+concatenated (`concat`).
+
+`sweep` (`scripts/bench.py`) is the batch-1 latency-by-length benchmark (64–8192
+tokens); `scripts/make_table.py` renders it.
+
+## Backend and device
+
+Both benchmarks take `--backend onnx|torch` and `--device`:
+
+- `--device gpu` (default): CUDA if present, else MPS (torch) / CoreML (onnx).
+  It never runs on CPU silently; if no GPU is available it **crashes**.
+- `--device cpu`: CPU on purpose.
+- `--device cuda|mps|coreml`: a specific accelerator; crashes if unavailable.
+
+On the target GPU host: `./build.sh batch --backend onnx` (needs `onnxruntime-gpu`)
+or `--backend torch`. `--dry-run` uses a few iters for a quick smoke table.
